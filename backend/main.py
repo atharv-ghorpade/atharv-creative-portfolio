@@ -1,8 +1,7 @@
 """FastAPI backend: serves site content, handles the contact form, and powers the /admin page."""
-import json, logging, mimetypes, os, re, secrets, shutil, smtplib, time, uuid
+import json, logging, mimetypes, os, re, secrets, shutil, time, urllib.request, uuid
 from collections import defaultdict
 from datetime import datetime, timezone
-from email.message import EmailMessage
 from pathlib import Path
 from typing import Literal
 
@@ -153,6 +152,35 @@ async def upload(file: UploadFile = File(...), x_admin_token: str | None = Heade
         raise HTTPException(502, "Could not store uploaded media") from exc
 
 
+def send_brevo_email(m: Contact, recipient: str, api_key: str, sender_email: str, sender_name: str):
+    payload = {
+        "sender": {"name": sender_name, "email": sender_email},
+        "to": [{"email": recipient}],
+        "replyTo": {"name": m.name, "email": m.email},
+        "subject": "Enquiry: " + re.sub(r"[\r\n]+", " ", m.service or "General"),
+        "textContent": (
+            f"From: {m.name} <{m.email}>\n"
+            f"Phone/WhatsApp: {m.phone or 'Not provided'}\n"
+            f"Service: {m.service}\n"
+            f"Inspiration reference: {m.reference_url or 'Not provided'}\n\n"
+            f"{m.message}"
+        ),
+    }
+    request = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "accept": "application/json",
+            "api-key": api_key,
+            "content-type": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=15) as response:
+        if not 200 <= response.status < 300:
+            raise RuntimeError(f"Brevo returned HTTP {response.status}")
+
+
 hits: dict[str, list[float]] = defaultdict(list)
 
 
@@ -188,23 +216,23 @@ def contact(m: Contact, request: Request):
         logger.exception("Could not save client inquiry")
         raise HTTPException(503, "Could not save your inquiry") from exc
 
-    host, to = os.getenv("SMTP_HOST"), os.getenv("MAIL_TO")
-    if host and to:
-        msg = EmailMessage()
-        msg["Subject"] = "Enquiry: " + re.sub(r"[\r\n]+", " ", m.service or "General")
-        msg["From"], msg["To"], msg["Reply-To"] = os.getenv("SMTP_USER", to), to, m.email
-        msg.set_content(
-            f"From: {m.name} <{m.email}>\n"
-            f"Phone/WhatsApp: {m.phone or 'Not provided'}\n"
-            f"Service: {m.service}\n"
-            f"Inspiration reference: {m.reference_url or 'Not provided'}\n\n"
-            f"{m.message}"
-        )
+    api_key = os.getenv("BREVO_API_KEY", "").strip()
+    if api_key:
+        recipient = os.getenv("MAIL_TO", "").strip()
+        sender_email = os.getenv("BREVO_SENDER_EMAIL", "").strip()
+        if not recipient or not sender_email:
+            logger.error("Brevo email notification is incompletely configured")
+            return {"ok": True, "delivery": "saved", "email_notification": "failed", "stored_in": stored_in}
         try:
-            with smtplib.SMTP(host, int(os.getenv("SMTP_PORT", "587")), timeout=15) as s:
-                s.starttls(); s.login(os.getenv("SMTP_USER", ""), os.getenv("SMTP_PASS", "")); s.send_message(msg)
+            send_brevo_email(
+                m,
+                recipient,
+                api_key,
+                sender_email,
+                os.getenv("BREVO_SENDER_NAME", "Portfolio enquiries").strip(),
+            )
         except Exception:
-            logger.exception("Inquiry saved but email notification failed")
+            logger.exception("Inquiry saved but Brevo email notification failed")
             return {"ok": True, "delivery": "saved", "email_notification": "failed", "stored_in": stored_in}
         return {"ok": True, "delivery": "email", "email_notification": "sent", "stored_in": stored_in}
     return {"ok": True, "delivery": "saved", "email_notification": "not_configured", "stored_in": stored_in}

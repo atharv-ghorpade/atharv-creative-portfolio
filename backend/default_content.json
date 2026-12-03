@@ -1,7 +1,11 @@
 {
   "name": "Your Name",
   "email": "you@example.com",
-  "social": {"ig": "#", "yt": "#", "vm": "#"},
+  "social": {
+    "ig": "https://www.instagram.com/atharvvvvsga.films/",
+    "yt": "https://www.youtube.com/@asgafilms",
+    "vm": "#"
+  },
   "hero": ["", "", "", "", "", "", ""],
   "hero_ar": ["4/5", "4/5", "4/5", "4/5", "4/5", "4/5", "4/5"],
   "pills": ["", ""],

@@ -137,7 +137,12 @@ function Site() {
 
       <footer><div className="wrap">
         <span>© {new Date().getFullYear()} {c.name}</span>
-        <span><a href={c.social.ig}>Instagram</a> &nbsp; <a href={c.social.yt}>YouTube</a> &nbsp; <a href={c.social.vm}>Vimeo</a></span>
+        <div className="footer-links">
+          <a href={`mailto:${c.email}`}>{c.email}</a>
+          <a href="tel:8169770257">8169770257</a>
+          <a href={c.social.ig}>Instagram</a>
+          <a href={c.social.yt}>YouTube</a>
+        </div>
       </div></footer>
 
       <Lightbox item={lb} onClose={() => setLb(null)} />

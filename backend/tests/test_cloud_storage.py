@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -53,7 +54,34 @@ class CloudStorageTests(unittest.TestCase):
             self.assertEqual(migrated["about"], expected_url)
             client.upload_file.assert_called_once()
 
-    def test_inquiry_is_reported_saved_when_email_notification_fails(self):
+    def test_brevo_email_uses_transactional_api_and_client_reply_to(self):
+        inquiry = main.Contact(
+            name="Tester",
+            email="tester@example.com",
+            phone="",
+            reference_url=None,
+            service="Photo",
+            message="A test inquiry",
+        )
+        with patch.object(main.urllib.request, "urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.status = 201
+            main.send_brevo_email(
+                inquiry,
+                "owner@example.com",
+                "test-api-key",
+                "sender@example.com",
+                "Portfolio enquiries",
+            )
+
+        request = urlopen.call_args.args[0]
+        body = json.loads(request.data)
+        self.assertEqual(request.full_url, "https://api.brevo.com/v3/smtp/email")
+        self.assertEqual(request.get_header("Api-key"), "test-api-key")
+        self.assertEqual(body["to"], [{"email": "owner@example.com"}])
+        self.assertEqual(body["replyTo"], {"name": "Tester", "email": "tester@example.com"})
+        self.assertIn("A test inquiry", body["textContent"])
+
+    def test_inquiry_is_reported_saved_when_brevo_notification_fails(self):
         client = TestClient(main.app)
         payload = {
             "name": "Tester",
@@ -65,8 +93,12 @@ class CloudStorageTests(unittest.TestCase):
         }
         with patch.object(main, "save_inquiry", return_value="supabase"), patch.dict(
             os.environ,
-            {"SMTP_HOST": "smtp.example.com", "MAIL_TO": "owner@example.com"},
-        ), patch.object(main.smtplib, "SMTP", side_effect=OSError("offline")), patch.object(
+            {
+                "BREVO_API_KEY": "test-api-key",
+                "BREVO_SENDER_EMAIL": "sender@example.com",
+                "MAIL_TO": "owner@example.com",
+            },
+        ), patch.object(main, "send_brevo_email", side_effect=OSError("offline")), patch.object(
             main.logger, "exception"
         ):
             response = client.post("/api/contact", json=payload)

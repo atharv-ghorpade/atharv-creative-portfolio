@@ -44,12 +44,15 @@ In local development, uploads are stored in `backend/uploads/` and text content 
 
 Tips: use JPG or WebP photos under 500 KB each and MP4 (H.264) videos under 30 MB so the site stays fast.
 
-## 3. Make the contact form email you
+## 3. Email contact form inquiries with Brevo
 
-In `backend/.env`, fill in `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` and `MAIL_TO`.
-For Gmail use `smtp.gmail.com`, port `587`, and a Google **app password** (not your normal password).
-If SMTP is unavailable, inquiries are still saved in Supabase when configured, or locally in `backend/data/messages.jsonl` during development.
-The form allows 5 messages per hour per visitor to limit spam.
+The backend sends inquiry notifications through Brevo's transactional email API over HTTPS, so it works on Render's free web service without SMTP ports. Brevo's Free plan currently includes 300 emails per day ([pricing](https://www.brevo.com/pricing/)).
+
+1. Create a Brevo account, verify a sender address, and create an API key.
+2. Set `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME`, and `MAIL_TO` in `backend/.env` and in Render's environment settings. Keep the API key server-side; never put it in Vercel or frontend code.
+3. Use the verified address for `BREVO_SENDER_EMAIL`. Free email domains such as Gmail may be rewritten by Brevo; authenticating a custom domain is recommended for a consistent sender address. Replies go to the client's submitted email address.
+
+The backend saves inquiries first, then sends a notification. If Brevo is not configured or the API call fails, the inquiry is still saved in Supabase when configured, or locally in `backend/data/messages.jsonl` during development. The form allows 5 messages per hour per visitor to limit spam.
 
 ## 4. Deploy Vercel + Render with persistent data
 
