@@ -40,7 +40,7 @@ Open http://localhost:5173 for the site and http://localhost:5173/admin for the 
 4. Under **Work**, edit each project, press **Upload** and choose a photo or video. Add, remove and reorder items. For videos, you can upload a thumbnail too.
 5. Edit **Services** and **Client reviews**, then press **Save changes**. Refresh the site to see it.
 
-Uploaded files are stored in `backend/uploads/`. Your text content is stored in `backend/data/content.json`. Back up both folders.
+In local development, uploads are stored in `backend/uploads/` and text content in `backend/data/content.json`. In the hosted setup below, media is stored in Cloudflare R2 and portfolio content/inquiries are stored in Supabase.
 
 Tips: use JPG or WebP photos under 500 KB each and MP4 (H.264) videos under 30 MB so the site stays fast.
 
@@ -48,17 +48,27 @@ Tips: use JPG or WebP photos under 500 KB each and MP4 (H.264) videos under 30 M
 
 In `backend/.env`, fill in `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` and `MAIL_TO`.
 For Gmail use `smtp.gmail.com`, port `587`, and a Google **app password** (not your normal password).
-If SMTP is left empty, messages are saved to `backend/data/messages.jsonl` instead, so you never lose one.
+If SMTP is unavailable, inquiries are still saved in Supabase when configured, or locally in `backend/data/messages.jsonl` during development.
 The form allows 5 messages per hour per visitor to limit spam.
 
-## 4. Put it online
+## 4. Deploy Vercel + Render with persistent data
 
-Build the frontend once, then FastAPI serves everything from a single address:
+The frontend is hosted on Vercel, the FastAPI API on Render, portfolio content and inquiries in Supabase, and uploaded media in Cloudflare R2. The local `backend/data/` and `backend/uploads/` folders stay gitignored; do not commit secrets or large media files.
+
+1. In Supabase, create a project and run `backend/supabase_schema.sql` in the SQL Editor.
+2. In Cloudflare R2, create a bucket and configure a public custom domain or public bucket URL. Use that base URL for `R2_PUBLIC_BASE_URL`.
+3. Copy `backend/.env.example` to `backend/.env` locally and fill the Supabase and R2 settings. Keep the Supabase service-role key and R2 credentials private; only set them in Render's environment settings for production.
+4. Install backend requirements and migrate the current local content and all referenced media to Supabase and R2:
 ```bash
-cd frontend && npm run build
-cd ../backend && uvicorn main:app --host 0.0.0.0 --port 8000
+cd backend
+pip install -r requirements.txt
+python migrate_cloud_storage.py
 ```
-Deploy the whole project to any host that runs Python (Render, Railway, Fly.io, a VPS). Set the same variables from `.env` in the host's settings, and attach a persistent disk to `backend/uploads` and `backend/data` so your files survive restarts. Put it behind HTTPS (most hosts do this for you).
+5. In Render, set the root directory to `backend`, build command to `pip install -r requirements.txt`, and start command to `uvicorn main:app --host 0.0.0.0 --port $PORT`. Add the backend settings from `.env.example`, plus `CORS_ORIGINS` containing your Vercel production and preview origins.
+6. In Vercel, set the root directory to `frontend`, build command to `npm run build`, output directory to `dist`, and `VITE_API_BASE_URL` to the Render service URL. Set it for both Production and Preview, then redeploy.
+7. Check that the Render `/api/content` endpoint returns your portfolio data and that the media URLs load before using `/admin`.
+
+The Render free service may sleep when idle, but Supabase and R2 keep the portfolio data and media outside its temporary filesystem.
 
 ## Where things are
 

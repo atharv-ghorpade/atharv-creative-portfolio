@@ -1,6 +1,7 @@
 """FastAPI backend: serves site content, handles the contact form, and powers the /admin page."""
-import json, os, re, secrets, smtplib, time, uuid
+import json, logging, mimetypes, os, re, secrets, shutil, smtplib, time, uuid
 from collections import defaultdict
+from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Literal
@@ -11,6 +12,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, HttpUrl
+from storage import (
+    StorageConfigurationError,
+    cloud_storage_is_configured,
+    get_supabase_client,
+    upload_to_r2,
+)
 
 load_dotenv()
 BASE = Path(__file__).parent
@@ -20,6 +27,7 @@ DATA.mkdir(exist_ok=True); UPLOADS.mkdir(exist_ok=True)
 CONTENT = DATA / "content.json"
 ALLOWED = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".mp4", ".webm", ".mov"}
 MAX_BYTES = int(os.getenv("MAX_UPLOAD_MB", "300")) * 1024 * 1024
+logger = logging.getLogger(__name__)
 
 
 class Social(BaseModel): ig: str = ""; yt: str = ""; vm: str = ""
@@ -52,15 +60,18 @@ if cors_origins:
     )
 
 
-def load() -> dict:
-    if not CONTENT.exists():
-        CONTENT.write_text((BASE / "default_content.json").read_text())
-    content = json.loads(CONTENT.read_text())
+def normalize_content(content: dict) -> dict:
     content["hero_ar"] = (content.get("hero_ar") or []) + ["4/5"] * 7
     content["hero_ar"] = content["hero_ar"][:7]
     content.setdefault("silhouette", content.get("about_card_photo", ""))
     content.setdefault("silhouette_mode", "portrait")
     return content
+
+
+def load() -> dict:
+    if not CONTENT.exists():
+        CONTENT.write_text((BASE / "default_content.json").read_text())
+    return normalize_content(json.loads(CONTENT.read_text()))
 
 
 def need_admin(token: str | None):
@@ -73,7 +84,20 @@ def need_admin(token: str | None):
 
 @app.get("/api/content")
 def get_content():
-    return load()
+    try:
+        client = get_supabase_client() if cloud_storage_is_configured() else None
+        if client is None:
+            return load()
+        result = client.table("portfolio_content").select("payload").eq("id", "main").limit(1).execute()
+        rows = result.data or []
+        if not rows:
+            raise HTTPException(503, "Portfolio content is not initialized in Supabase")
+        return normalize_content(rows[0]["payload"])
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Could not load portfolio content")
+        raise HTTPException(503, "Could not load portfolio content") from exc
 
 
 @app.put("/api/admin/content")
@@ -82,7 +106,20 @@ def put_content(c: Content, x_admin_token: str | None = Header(default=None)):
     c.hero = (c.hero + [""] * 7)[:7]
     c.hero_ar = (c.hero_ar + ["4/5"] * 7)[:7]
     c.pills = (c.pills + [""] * 2)[:2]
-    CONTENT.write_text(c.model_dump_json(indent=2))
+    payload = c.model_dump(mode="json")
+    try:
+        client = get_supabase_client() if cloud_storage_is_configured() else None
+        if client is None:
+            CONTENT.write_text(json.dumps(payload, indent=2))
+        else:
+            client.table("portfolio_content").upsert({
+                "id": "main",
+                "payload": payload,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }).execute()
+    except Exception as exc:
+        logger.exception("Could not save portfolio content")
+        raise HTTPException(503, "Could not save portfolio content") from exc
     return {"ok": True}
 
 
@@ -92,18 +129,49 @@ async def upload(file: UploadFile = File(...), x_admin_token: str | None = Heade
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED:
         raise HTTPException(400, f"File type not allowed. Use: {', '.join(sorted(ALLOWED))}")
-    name, size = f"{uuid.uuid4().hex[:12]}{ext}", 0
-    with open(UPLOADS / name, "wb") as out:
-        while chunk := await file.read(1024 * 1024):
-            size += len(chunk)
-            if size > MAX_BYTES:
-                out.close(); (UPLOADS / name).unlink(missing_ok=True)
-                raise HTTPException(413, "File is too large")
-            out.write(chunk)
-    return {"url": f"/uploads/{name}"}
+    try:
+        cloud_enabled = cloud_storage_is_configured()
+    except StorageConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+    file.file.seek(0, os.SEEK_END)
+    size = file.file.tell()
+    file.file.seek(0)
+    if size > MAX_BYTES:
+        raise HTTPException(413, "File is too large")
+
+    name = f"{uuid.uuid4().hex[:12]}{ext}"
+    try:
+        if cloud_enabled:
+            content_type = file.content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"
+            return {"url": upload_to_r2(file.file, name, content_type)}
+        with open(UPLOADS / name, "wb") as out:
+            shutil.copyfileobj(file.file, out, length=1024 * 1024)
+        return {"url": f"/uploads/{name}"}
+    except Exception as exc:
+        logger.exception("Could not store uploaded media")
+        raise HTTPException(502, "Could not store uploaded media") from exc
 
 
 hits: dict[str, list[float]] = defaultdict(list)
+
+
+def save_inquiry(m: Contact, now: float) -> str:
+    payload = {
+        "name": m.name,
+        "email": m.email,
+        "phone": m.phone,
+        "service": m.service,
+        "reference_url": str(m.reference_url) if m.reference_url else None,
+        "message": m.message,
+    }
+    client = get_supabase_client() if cloud_storage_is_configured() else None
+    if client is not None:
+        client.table("inquiries").insert(payload).execute()
+        return "supabase"
+    with open(DATA / "messages.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": now, **payload}) + "\n")
+    return "local"
 
 
 @app.post("/api/contact")
@@ -113,6 +181,12 @@ def contact(m: Contact, request: Request):
     if len(hits[ip]) >= 5:
         raise HTTPException(429, "Too many messages. Please try again later.")
     hits[ip].append(now)
+
+    try:
+        stored_in = save_inquiry(m, now)
+    except Exception as exc:
+        logger.exception("Could not save client inquiry")
+        raise HTTPException(503, "Could not save your inquiry") from exc
 
     host, to = os.getenv("SMTP_HOST"), os.getenv("MAIL_TO")
     if host and to:
@@ -130,11 +204,10 @@ def contact(m: Contact, request: Request):
             with smtplib.SMTP(host, int(os.getenv("SMTP_PORT", "587")), timeout=15) as s:
                 s.starttls(); s.login(os.getenv("SMTP_USER", ""), os.getenv("SMTP_PASS", "")); s.send_message(msg)
         except Exception:
-            raise HTTPException(502, "Could not send the email right now")
-        return {"ok": True, "delivery": "email"}
-    with open(DATA / "messages.jsonl", "a") as f:
-        f.write(json.dumps({"at": now, **m.model_dump(mode="json")}) + "\n")
-    return {"ok": True, "delivery": "saved"}
+            logger.exception("Inquiry saved but email notification failed")
+            return {"ok": True, "delivery": "saved", "email_notification": "failed", "stored_in": stored_in}
+        return {"ok": True, "delivery": "email", "email_notification": "sent", "stored_in": stored_in}
+    return {"ok": True, "delivery": "saved", "email_notification": "not_configured", "stored_in": stored_in}
 
 
 app.mount("/uploads", StaticFiles(directory=UPLOADS), name="uploads")

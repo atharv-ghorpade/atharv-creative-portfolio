@@ -183,9 +183,15 @@ function ContactForm({ services, email }) {
           service: f.get("s"), message: f.get("m"),
         }),
       });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "failed");
+      const result = await r.json();
+      if (!r.ok) throw new Error(result.detail || "failed");
       e.target.reset();
-      setState({ s: "ok", m: "Sent. I'll reply within 48 hours." });
+      const message = result.email_notification === "sent"
+        ? "Sent. I'll reply within 48 hours."
+        : result.email_notification === "failed"
+          ? `Your inquiry was saved, but the email notification failed. Please email me directly at ${email}.`
+          : "Your inquiry was saved. Email notifications are not configured.";
+      setState({ s: "ok", m: message });
     } catch {
       setState({ s: "err", m: `That didn't send. Please email me directly at ${email}.` });
     }
