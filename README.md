@@ -40,7 +40,7 @@ Open http://localhost:5173 for the site and http://localhost:5173/admin for the 
 4. Under **Work**, edit each project, press **Upload** and choose a photo or video. Add, remove and reorder items. For videos, you can upload a thumbnail too.
 5. Edit **Services** and **Client reviews**, then press **Save changes**. Refresh the site to see it.
 
-In local development, uploads are stored in `backend/uploads/` and text content in `backend/data/content.json`. In the hosted setup below, media is stored in Cloudflare R2 and portfolio content/inquiries are stored in Supabase.
+In local development, uploads are stored in `backend/uploads/` and text content in `backend/data/content.json`. In the hosted setup below, media, portfolio content, and inquiries are stored in Supabase.
 
 Tips: use JPG or WebP photos under 500 KB each and MP4 (H.264) videos under 30 MB so the site stays fast.
 
@@ -56,22 +56,24 @@ The backend saves inquiries first, then sends a notification. If Brevo is not co
 
 ## 4. Deploy Vercel + Render with persistent data
 
-The frontend is hosted on Vercel, the FastAPI API on Render, portfolio content and inquiries in Supabase, and uploaded media in Cloudflare R2. The local `backend/data/` and `backend/uploads/` folders stay gitignored; do not commit secrets or large media files.
+The frontend is hosted on Vercel, the FastAPI API on Render, and portfolio content, inquiries, and uploaded media are stored in Supabase. The local `backend/data/` and `backend/uploads/` folders stay gitignored; do not commit secrets or large media files.
 
-1. In Supabase, create a project and run `backend/supabase_schema.sql` in the SQL Editor.
-2. In Cloudflare R2, create a bucket and configure a public custom domain or public bucket URL. Use that base URL for `R2_PUBLIC_BASE_URL`.
-3. Copy `backend/.env.example` to `backend/.env` locally and fill the Supabase and R2 settings. Keep the Supabase service-role key and R2 credentials private; only set them in Render's environment settings for production.
-4. Install backend requirements and migrate the current local content and all referenced media to Supabase and R2:
+1. In Supabase, create a project and run `backend/supabase_schema.sql` in the SQL Editor. This creates the database tables and the public `portfolio-media` bucket, capped at 50 MB per object.
+2. Copy `backend/.env.example` to `backend/.env` locally and set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Keep the service-role key private; never put it in frontend code or commit it.
+3. Install backend requirements and migrate the current local content and all referenced media to Supabase:
 ```bash
 cd backend
 pip install -r requirements.txt
 python migrate_cloud_storage.py
 ```
-5. In Render, set the root directory to `backend`, build command to `pip install -r requirements.txt`, and start command to `uvicorn main:app --host 0.0.0.0 --port $PORT`. Add the backend settings from `.env.example`, plus `CORS_ORIGINS` containing your Vercel production and preview origins.
-6. In Vercel, set the root directory to `frontend`, build command to `npm run build`, output directory to `dist`, and `VITE_API_BASE_URL` to the Render service URL. Set it for both Production and Preview, then redeploy.
-7. Check that the Render `/api/content` endpoint returns your portfolio data and that the media URLs load before using `/admin`.
+   The migration re-encodes referenced videos as H.264 MP4, preserving originals locally, and keeps each uploaded video below Supabase Free's per-file limit. It requires `ffmpeg` on the machine running the migration.
+4. In Render, set the root directory to `backend`, build command to `pip install -r requirements.txt`, and start command to `uvicorn main:app --host 0.0.0.0 --port $PORT`. Add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `MAX_UPLOAD_MB=49`, `ADMIN_TOKEN`, and `CORS_ORIGINS` containing your Vercel production and preview origins.
+5. In Vercel, set the root directory to `frontend`, build command to `npm run build`, output directory to `dist`, and `VITE_API_BASE_URL` to the Render service URL. Set it for both Production and Preview, then redeploy.
+6. Check that the Render `/api/content` endpoint returns your portfolio data and that the media URLs load before using `/admin`.
 
-The Render free service may sleep when idle, but Supabase and R2 keep the portfolio data and media outside its temporary filesystem.
+Supabase Free includes 1 GB of file storage. The backend limits new hosted uploads to 49,000,000 bytes, and the migration compresses existing videos to stay within the bucket's 50 MB per-file limit. Monitor total storage usage in Supabase; the current local media set should remain below the 1 GB allowance after optimization.
+
+The Render free service may sleep when idle, but Supabase keeps the portfolio data and media outside its temporary filesystem.
 
 ## Where things are
 

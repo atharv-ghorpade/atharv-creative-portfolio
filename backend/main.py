@@ -12,10 +12,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, HttpUrl
 from storage import (
+    SUPABASE_FREE_MAX_FILE_BYTES,
     StorageConfigurationError,
-    cloud_storage_is_configured,
     get_supabase_client,
-    upload_to_r2,
+    supabase_is_configured,
+    upload_to_supabase,
 )
 
 load_dotenv()
@@ -84,7 +85,7 @@ def need_admin(token: str | None):
 @app.get("/api/content")
 def get_content():
     try:
-        client = get_supabase_client() if cloud_storage_is_configured() else None
+        client = get_supabase_client() if supabase_is_configured() else None
         if client is None:
             return load()
         result = client.table("portfolio_content").select("payload").eq("id", "main").limit(1).execute()
@@ -107,7 +108,7 @@ def put_content(c: Content, x_admin_token: str | None = Header(default=None)):
     c.pills = (c.pills + [""] * 2)[:2]
     payload = c.model_dump(mode="json")
     try:
-        client = get_supabase_client() if cloud_storage_is_configured() else None
+        client = get_supabase_client() if supabase_is_configured() else None
         if client is None:
             CONTENT.write_text(json.dumps(payload, indent=2))
         else:
@@ -129,21 +130,22 @@ async def upload(file: UploadFile = File(...), x_admin_token: str | None = Heade
     if ext not in ALLOWED:
         raise HTTPException(400, f"File type not allowed. Use: {', '.join(sorted(ALLOWED))}")
     try:
-        cloud_enabled = cloud_storage_is_configured()
+        cloud_enabled = supabase_is_configured()
     except StorageConfigurationError as exc:
         raise HTTPException(503, str(exc)) from exc
 
     file.file.seek(0, os.SEEK_END)
     size = file.file.tell()
     file.file.seek(0)
-    if size > MAX_BYTES:
+    max_bytes = min(MAX_BYTES, SUPABASE_FREE_MAX_FILE_BYTES) if cloud_enabled else MAX_BYTES
+    if size > max_bytes:
         raise HTTPException(413, "File is too large")
 
     name = f"{uuid.uuid4().hex[:12]}{ext}"
     try:
         if cloud_enabled:
             content_type = file.content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"
-            return {"url": upload_to_r2(file.file, name, content_type)}
+            return {"url": upload_to_supabase(file.file, name, content_type)}
         with open(UPLOADS / name, "wb") as out:
             shutil.copyfileobj(file.file, out, length=1024 * 1024)
         return {"url": f"/uploads/{name}"}
@@ -193,7 +195,7 @@ def save_inquiry(m: Contact, now: float) -> str:
         "reference_url": str(m.reference_url) if m.reference_url else None,
         "message": m.message,
     }
-    client = get_supabase_client() if cloud_storage_is_configured() else None
+    client = get_supabase_client() if supabase_is_configured() else None
     if client is not None:
         client.table("inquiries").insert(payload).execute()
         return "supabase"

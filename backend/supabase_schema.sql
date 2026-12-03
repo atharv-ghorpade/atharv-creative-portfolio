@@ -22,3 +22,9 @@ revoke all on public.portfolio_content from anon, authenticated;
 revoke all on public.inquiries from anon, authenticated;
 grant select, insert, update, delete on public.portfolio_content to service_role;
 grant select, insert, update, delete on public.inquiries to service_role;
+
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('portfolio-media', 'portfolio-media', true, 50000000)
+on conflict (id) do update
+set public = excluded.public,
+    file_size_limit = excluded.file_size_limit;

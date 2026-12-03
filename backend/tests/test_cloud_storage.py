@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import tempfile
@@ -9,50 +10,83 @@ from fastapi.testclient import TestClient
 
 import main
 import migrate_cloud_storage
-from storage import StorageConfigurationError, cloud_storage_is_configured
+from storage import (
+    StorageConfigurationError,
+    SUPABASE_MEDIA_BUCKET,
+    supabase_is_configured,
+    upload_to_supabase,
+)
 
 
 class CloudStorageTests(unittest.TestCase):
-    def test_cloud_storage_requires_both_providers(self):
-        empty_config = {
-            "SUPABASE_URL": "",
-            "SUPABASE_SERVICE_ROLE_KEY": "",
-            "R2_ACCOUNT_ID": "",
-            "R2_ACCESS_KEY_ID": "",
-            "R2_SECRET_ACCESS_KEY": "",
-            "R2_BUCKET": "",
-            "R2_PUBLIC_BASE_URL": "",
-        }
+    def test_supabase_storage_configuration(self):
+        empty_config = {"SUPABASE_URL": "", "SUPABASE_SERVICE_ROLE_KEY": ""}
         with patch.dict(os.environ, empty_config, clear=True):
-            self.assertFalse(cloud_storage_is_configured())
+            self.assertFalse(supabase_is_configured())
 
         partial_config = {**empty_config, "SUPABASE_URL": "https://example.supabase.co"}
         with patch.dict(os.environ, partial_config, clear=True):
             with self.assertRaises(StorageConfigurationError):
-                cloud_storage_is_configured()
+                supabase_is_configured()
+
+        complete_config = {
+            "SUPABASE_URL": "https://example.supabase.co",
+            "SUPABASE_SERVICE_ROLE_KEY": "test-key",
+        }
+        with patch.dict(os.environ, complete_config, clear=True):
+            self.assertTrue(supabase_is_configured())
+
+    def test_upload_uses_public_supabase_bucket(self):
+        bucket = Mock()
+        bucket.get_public_url.return_value = "https://example.supabase.co/media/photo.jpg"
+        client = Mock()
+        client.storage.from_.return_value = bucket
+        with patch("storage.get_supabase_client", return_value=client):
+            result = upload_to_supabase(io.BytesIO(b"image"), "photo.jpg", "image/jpeg")
+
+        self.assertEqual(result, "https://example.supabase.co/media/photo.jpg")
+        client.storage.from_.assert_called_once_with(SUPABASE_MEDIA_BUCKET)
+        bucket.upload.assert_called_once_with(
+            "photo.jpg",
+            unittest.mock.ANY,
+            {"content-type": "image/jpeg", "upsert": "true"},
+        )
 
     def test_migration_uploads_referenced_media_once(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "photo.jpg"
             path.write_bytes(b"image")
-            env = {
-                "R2_ACCOUNT_ID": "account",
-                "R2_ACCESS_KEY_ID": "access",
-                "R2_SECRET_ACCESS_KEY": "secret",
-                "R2_BUCKET": "portfolio",
-                "R2_PUBLIC_BASE_URL": "https://media.example",
-            }
-            client = Mock()
             values = {"hero": ["/uploads/photo.jpg"], "about": "/uploads/photo.jpg"}
-            with patch.dict(os.environ, env, clear=True), patch.object(
-                migrate_cloud_storage, "UPLOADS", Path(directory)
-            ):
-                migrated = migrate_cloud_storage.migrate_value(values, client, "portfolio", {})
+            with patch.object(migrate_cloud_storage, "UPLOADS", Path(directory)), patch.object(
+                migrate_cloud_storage,
+                "upload_to_supabase",
+                return_value="https://example.supabase.co/storage/photo.jpg",
+            ) as upload:
+                migrated = migrate_cloud_storage.migrate_value(values, {})
 
-            expected_url = "https://media.example/photo.jpg"
-            self.assertEqual(migrated["hero"][0], expected_url)
-            self.assertEqual(migrated["about"], expected_url)
-            client.upload_file.assert_called_once()
+        expected_url = "https://example.supabase.co/storage/photo.jpg"
+        self.assertEqual(migrated["hero"][0], expected_url)
+        self.assertEqual(migrated["about"], expected_url)
+        upload.assert_called_once()
+
+    def test_migration_rejects_unexpected_media_paths(self):
+        with self.assertRaises(ValueError):
+            migrate_cloud_storage.migrate_value({"image": "/uploads/subdir/photo.jpg"}, {})
+
+    def test_supabase_upload_respects_free_file_limit(self):
+        client = TestClient(main.app)
+        with patch.object(main, "need_admin"), patch.object(
+            main, "supabase_is_configured", return_value=True
+        ), patch.object(main, "MAX_BYTES", 1024), patch.object(
+            main, "SUPABASE_FREE_MAX_FILE_BYTES", 5
+        ), patch.object(main, "upload_to_supabase") as upload:
+            response = client.post(
+                "/api/admin/upload",
+                files={"file": ("sample.jpg", b"123456", "image/jpeg")},
+            )
+
+        self.assertEqual(response.status_code, 413)
+        upload.assert_not_called()
 
     def test_brevo_email_uses_transactional_api_and_client_reply_to(self):
         inquiry = main.Contact(
