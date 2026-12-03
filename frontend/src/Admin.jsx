@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { apiUrl } from "./api.js";
 
 const Ctx = createContext(null);
 
@@ -39,24 +40,35 @@ function Url({ label, v, set, accept = "image/*,video/*" }) {
 export default function Admin() {
   const [tok, setTok] = useState(localStorage.getItem("admin_token") || "");
   const [c, setC] = useState(null);
+  const [loadError, setLoadError] = useState("");
   const [msg, setMsg] = useState({ t: "", err: false });
 
-  useEffect(() => { fetch("/api/content").then((r) => r.json()).then(setC); }, []);
-  if (!c) return <div className="boot" />;
+  useEffect(() => {
+    let active = true;
+    fetch(apiUrl("/api/content"))
+      .then((r) => {
+        if (!r.ok) throw new Error(`Content API returned ${r.status}`);
+        return r.json();
+      })
+      .then((content) => { if (active) setC(content); })
+      .catch((error) => { if (active) setLoadError(error.message); });
+    return () => { active = false; };
+  }, []);
+  if (!c) return <div className="boot">{loadError && <p className="msg err" role="alert">Could not load admin content: {loadError}. Check the backend and reload.</p>}</div>;
 
   const edit = (fn) => setC((p) => { const n = structuredClone(p); fn(n); return n; });
   const say = (t, err = false) => setMsg({ t, err });
 
   const upload = async (file) => {
     const fd = new FormData(); fd.append("file", file);
-    const r = await fetch("/api/admin/upload", { method: "POST", headers: { "X-Admin-Token": tok }, body: fd });
+    const r = await fetch(apiUrl("/api/admin/upload"), { method: "POST", headers: { "X-Admin-Token": tok }, body: fd });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Upload failed");
     return (await r.json()).url;
   };
   const save = async () => {
     localStorage.setItem("admin_token", tok);
     say("Saving…");
-    const r = await fetch("/api/admin/content", {
+    const r = await fetch(apiUrl("/api/admin/content"), {
       method: "PUT", headers: { "Content-Type": "application/json", "X-Admin-Token": tok }, body: JSON.stringify(c),
     });
     if (r.ok) say("Saved. Open the site and refresh to see it.");

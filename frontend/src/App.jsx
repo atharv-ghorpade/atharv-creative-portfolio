@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Media, isVid } from "./Media.jsx";
+import { apiUrl, mediaUrl } from "./api.js";
 import { L, useChoreography } from "./choreography.js";
 import Admin from "./Admin.jsx";
 import FrameCard from "./FrameCard.jsx";
@@ -13,15 +14,26 @@ export default function App() {
 
 function Site() {
   const [c, setC] = useState(null);
+  const [loadError, setLoadError] = useState("");
   const [menu, setMenu] = useState(false);
   const [lb, setLb] = useState(null);
   const [hover, setHover] = useState(null);
   const [act, setAct] = useState(-1);
 
-  useEffect(() => { fetch("/api/content").then((r) => r.json()).then(setC); }, []);
+  useEffect(() => {
+    let active = true;
+    fetch(apiUrl("/api/content"))
+      .then((r) => {
+        if (!r.ok) throw new Error(`Content API returned ${r.status}`);
+        return r.json();
+      })
+      .then((content) => { if (active) setC(content); })
+      .catch((error) => { if (active) setLoadError(error.message); });
+    return () => { active = false; };
+  }, []);
   useEffect(() => { if (c) document.title = `${c.name}: Photography, Videography & Editing`; }, [c]);
   useChoreography(c);
-  if (!c) return <div className="boot" />;
+  if (!c) return <div className="boot">{loadError && <p className="msg err" role="alert">Could not load the site: {loadError}. Check the backend and reload.</p>}</div>;
 
   const def = { n: "Services", d: "Photography, video and editing, shaped around your project." };
   const cur = hover || def;
@@ -163,7 +175,7 @@ function ContactForm({ services, email }) {
     const f = new FormData(e.target);
     setState({ s: "sending", m: "" });
     try {
-      const r = await fetch("/api/contact", {
+      const r = await fetch(apiUrl("/api/contact"), {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: f.get("n"), email: f.get("e"), phone: f.get("phone"),
@@ -203,8 +215,8 @@ function Lightbox({ item, onClose }) {
         <button className="btn x" onClick={onClose}>Close</button>
         <div className="view">
           {item && (isVid(item.src, item.type)
-            ? <video src={item.src} poster={item.poster || undefined} controls autoPlay playsInline />
-            : <img src={item.src} alt={item.t} />)}
+            ? <video src={mediaUrl(item.src)} poster={item.poster ? mediaUrl(item.poster) : undefined} controls autoPlay playsInline />
+            : <img src={mediaUrl(item.src)} alt={item.t} />)}
         </div>
         <div id="cap">{item && `${item.t}: ${item.d}`}</div>
       </div>

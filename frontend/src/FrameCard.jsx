@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { mediaUrl } from "./api.js";
 
 // Profile silhouette drawn from simple shapes, so the card already looks right before you upload anything.
 // Eye position in this drawing is about (122, 92) in a 200x260 box; the glowing dot is placed there.
@@ -38,7 +39,7 @@ export default function FrameCard({ src = "" }) {
   return (
     <div className="bc fc" data-rv="1" ref={ref} onPointerMove={move} onPointerLeave={leave}>
       {src
-        ? <img className={"fc-img" + (cut ? " cut" : "")} src={src} alt="" aria-hidden="true" />
+        ? <img className={"fc-img" + (cut ? " cut" : "")} src={mediaUrl(src)} alt="" aria-hidden="true" />
         : <div className="fc-sil" aria-hidden="true"><Profile /></div>}
       <div className={"fc-vf" + (src ? "" : " ph")} aria-hidden="true" />
       <q>What's the point of the frame?</q>
