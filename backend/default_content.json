@@ -1,0 +1,35 @@
+{
+  "name": "Your Name",
+  "email": "you@example.com",
+  "social": {"ig": "#", "yt": "#", "vm": "#"},
+  "hero": ["", "", "", "", "", "", ""],
+  "hero_ar": ["4/5", "4/5", "4/5", "4/5", "4/5", "4/5", "4/5"],
+  "pills": ["", ""],
+  "about": "",
+  "silhouette": "",
+  "silhouette_mode": "portrait",
+  "work": [
+    {"t": "Golden hour portraits", "d": "Portrait session", "type": "image", "src": "", "poster": "", "ar": "4/5"},
+    {"t": "Anna & Dev", "d": "Wedding film", "type": "video", "src": "", "poster": "", "ar": "16/10"},
+    {"t": "Studio no. 9", "d": "Brand shoot", "type": "image", "src": "", "poster": "", "ar": "4/5"},
+    {"t": "City after dark", "d": "Short film", "type": "video", "src": "", "poster": "", "ar": "16/10"},
+    {"t": "The quiet hour", "d": "Lifestyle", "type": "image", "src": "", "poster": "", "ar": "4/5"},
+    {"t": "Launch reel", "d": "Edit and colour grade", "type": "video", "src": "", "poster": "", "ar": "16/10"},
+    {"t": "Before and after", "d": "Retouching", "type": "image", "src": "", "poster": "", "ar": "4/5"}
+  ],
+  "services": [
+    {"n": "Portraits", "d": "Studio or on-location portraits, with guidance on posing and styling."},
+    {"n": "Lifestyle", "d": "Natural, candid sessions for individuals, families and creators."},
+    {"n": "Events", "d": "Full event coverage with edited selects delivered fast."},
+    {"n": "Brand & Product", "d": "Clean, characterful images for launches, catalogs and social."},
+    {"n": "Weddings", "d": "Photo and film coverage from preparation to the last dance."},
+    {"n": "Videography", "d": "Brand films, reels, music videos and short documentaries."},
+    {"n": "Video Editing", "d": "Cutting, sound, colour grading and motion graphics for your footage."},
+    {"n": "Retouching", "d": "Skin, colour and composite retouching to your brief."}
+  ],
+  "reviews": [
+    {"n": "Client name", "h": "@handle", "t": "Replace this with a real client review. Two or three sentences work best."},
+    {"n": "Client name", "h": "@handle", "t": "Replace this with a real client review. Name the shoot and how it felt."},
+    {"n": "Client name", "h": "@handle", "t": "Replace this with a real client review. Short and specific is best."}
+  ]
+}
