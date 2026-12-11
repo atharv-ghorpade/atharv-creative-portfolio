@@ -11,7 +11,12 @@ from fastapi.testclient import TestClient
 
 import main
 import migrate_cloud_storage
-from media_optimizer import compress_image, compress_video
+from media_optimizer import (
+    VIDEO_OPTIMIZED_MARKER,
+    compress_image,
+    compress_video,
+    is_optimized_video,
+)
 from storage import (
     StorageConfigurationError,
     supabase_is_configured,
@@ -102,6 +107,19 @@ class CloudStorageTests(unittest.TestCase):
         self.assertIs(result[0], original)
         self.assertEqual(result[1:], ("video/mp4", ".mp4"))
 
+    def test_compress_video_marks_encoded_output(self):
+        def fake_ffmpeg(command, **_kwargs):
+            Path(command[-1]).write_bytes(b"mp4-data" + VIDEO_OPTIMIZED_MARKER)
+
+        with patch("media_optimizer.shutil.which", return_value="ffmpeg"), patch(
+            "media_optimizer.subprocess.run", side_effect=fake_ffmpeg
+        ) as run:
+            result = compress_video(b"source-video")
+
+        self.assertTrue(is_optimized_video(result[0]))
+        self.assertEqual(result[1:], ("video/mp4", ".mp4"))
+        self.assertIn("comment=atharv-portfolio-optimized-v1", run.call_args.args[0])
+
     def test_admin_upload_compresses_to_supabase_with_generated_key(self):
         client = TestClient(main.app)
         with patch.object(main, "need_admin"), patch.object(
@@ -143,6 +161,27 @@ class CloudStorageTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         upload.assert_called_once_with(
             b"optimized-mp4", "uploads/generated-video-key.mp4", "video/mp4"
+        )
+
+    def test_admin_upload_skips_reencoding_preoptimized_video(self):
+        optimized_video = b"mp4-data" + VIDEO_OPTIMIZED_MARKER
+        client = TestClient(main.app)
+        with patch.object(main, "need_admin"), patch.object(
+            main, "get_supabase_client", return_value=object()
+        ), patch.object(main, "compress_video") as compressor, patch.object(
+            main.uuid, "uuid4", return_value=Mock(hex="already-optimized")
+        ), patch.object(
+            main, "upload_to_supabase", return_value="https://project.supabase.co/video"
+        ) as upload:
+            response = client.post(
+                "/api/admin/upload",
+                files={"file": ("sample.mp4", optimized_video, "video/mp4")},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        compressor.assert_not_called()
+        upload.assert_called_once_with(
+            optimized_video, "uploads/already-optimized.mp4", "video/mp4"
         )
 
     def test_admin_upload_preserves_original_video_type_when_compression_falls_back(self):

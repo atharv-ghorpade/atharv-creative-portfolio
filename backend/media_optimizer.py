@@ -12,6 +12,11 @@ register_heif_opener()
 
 logger = logging.getLogger(__name__)
 MAX_VIDEO_FALLBACK_BYTES = 50_000_000
+VIDEO_OPTIMIZED_MARKER = b"atharv-portfolio-optimized-v1"
+
+
+def is_optimized_video(file_bytes: bytes) -> bool:
+    return VIDEO_OPTIMIZED_MARKER in file_bytes
 
 
 def compress_image(
@@ -63,6 +68,8 @@ def compress_video(
                     str(crf),
                     "-movflags",
                     "+faststart",
+                    "-metadata",
+                    "comment=atharv-portfolio-optimized-v1",
                     "-c:a",
                     "aac",
                     "-b:a",

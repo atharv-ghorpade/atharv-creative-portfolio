@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import UnidentifiedImageError
 from pydantic import BaseModel, Field, HttpUrl
-from media_optimizer import compress_image, compress_video
+from media_optimizer import compress_image, compress_video, is_optimized_video
 from storage import (
     SUPABASE_FREE_MAX_FILE_BYTES,
     StorageConfigurationError,
@@ -160,6 +160,8 @@ async def upload(file: UploadFile = File(...), x_admin_token: str | None = Heade
         file_bytes = await file.read()
         if is_image:
             optimized_bytes, content_type, ext = compress_image(file_bytes)
+        elif is_optimized_video(file_bytes):
+            optimized_bytes, content_type, ext = file_bytes, "video/mp4", ".mp4"
         else:
             optimized_bytes, content_type, ext = compress_video(file_bytes)
             if optimized_bytes is file_bytes:

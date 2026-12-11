@@ -50,6 +50,7 @@ mkdir raw_media
 python scripts/compress_local.py
 ```
 The optimized results go to `web_ready/`. Install ffmpeg on your computer for video conversion. If ffmpeg is unavailable, the script preserves supported videos under 50 MB in their original container.
+Videos encoded by this script are marked as optimized; uploading them through `/admin` preserves the MP4 without encoding it a second time.
 
 ## 3. Email contact form inquiries with Brevo
 
