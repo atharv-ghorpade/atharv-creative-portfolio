@@ -7,6 +7,6 @@ export function Media({ src, type, tone = 0, label = "" }) {
   if (!src) return <div className={`ph t${tone}`}>{label}</div>;
   const url = mediaUrl(src);
   if (isVid(src, type))
-    return <div className="ph"><video src={url} muted loop autoPlay playsInline /></div>;
+    return <div className="ph"><video src={url} muted loop autoPlay playsInline preload="metadata" /></div>;
   return <div className="ph" style={{ backgroundImage: `url("${url}")` }} />;
 }

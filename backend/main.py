@@ -1,5 +1,5 @@
 """FastAPI backend: serves site content, handles the contact form, and powers the /admin page."""
-import json, logging, mimetypes, os, re, secrets, shutil, time, urllib.request, uuid
+import json, logging, mimetypes, os, re, secrets, time, urllib.request, uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,7 +10,9 @@ from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import UnidentifiedImageError
 from pydantic import BaseModel, Field, HttpUrl
+from media_optimizer import compress_image, compress_video
 from storage import (
     SUPABASE_FREE_MAX_FILE_BYTES,
     StorageConfigurationError,
@@ -25,8 +27,13 @@ DATA, UPLOADS = BASE / "data", BASE / "uploads"
 DIST = BASE.parent / "frontend" / "dist"
 DATA.mkdir(exist_ok=True); UPLOADS.mkdir(exist_ok=True)
 CONTENT = DATA / "content.json"
-ALLOWED = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".mp4", ".webm", ".mov"}
-MAX_BYTES = int(os.getenv("MAX_UPLOAD_MB", "300")) * 1024 * 1024
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic"}
+VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".mkv"}
+ALLOWED = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
+MAX_BYTES = min(
+    int(os.getenv("MAX_UPLOAD_MB", "50")) * 1_000_000,
+    SUPABASE_FREE_MAX_FILE_BYTES,
+)
 logger = logging.getLogger(__name__)
 
 
@@ -126,29 +133,46 @@ def put_content(c: Content, x_admin_token: str | None = Header(default=None)):
 @app.post("/api/admin/upload")
 async def upload(file: UploadFile = File(...), x_admin_token: str | None = Header(default=None)):
     need_admin(x_admin_token)
-    ext = Path(file.filename or "").suffix.lower()
-    if ext not in ALLOWED:
+    original_ext = Path(file.filename or "").suffix.lower()
+    if original_ext not in ALLOWED:
         raise HTTPException(400, f"File type not allowed. Use: {', '.join(sorted(ALLOWED))}")
-    try:
-        cloud_enabled = supabase_is_configured()
-    except StorageConfigurationError as exc:
-        raise HTTPException(503, str(exc)) from exc
 
     file.file.seek(0, os.SEEK_END)
     size = file.file.tell()
     file.file.seek(0)
-    max_bytes = min(MAX_BYTES, SUPABASE_FREE_MAX_FILE_BYTES) if cloud_enabled else MAX_BYTES
+    max_bytes = min(MAX_BYTES, SUPABASE_FREE_MAX_FILE_BYTES)
     if size > max_bytes:
-        raise HTTPException(413, "File is too large")
+        raise HTTPException(413, "File is too large; uploads must be 50 MB or smaller")
 
-    name = f"{uuid.uuid4().hex[:12]}{ext}"
+    is_image = original_ext in IMAGE_EXTENSIONS
+    expected_type = "image" if is_image else "video"
+    supplied_type = (file.content_type or "").lower()
+    if supplied_type and not supplied_type.startswith(f"{expected_type}/"):
+        raise HTTPException(400, f"File extension and content type do not match ({expected_type} expected)")
     try:
-        if cloud_enabled:
-            content_type = file.content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"
-            return {"url": upload_to_supabase(file.file, name, content_type)}
-        with open(UPLOADS / name, "wb") as out:
-            shutil.copyfileobj(file.file, out, length=1024 * 1024)
-        return {"url": f"/uploads/{name}"}
+        client = get_supabase_client()
+    except StorageConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if client is None:
+        raise HTTPException(503, "Configure Supabase Storage before uploading media")
+
+    try:
+        file_bytes = await file.read()
+        if is_image:
+            optimized_bytes, content_type, ext = compress_image(file_bytes)
+        else:
+            optimized_bytes, content_type, ext = compress_video(file_bytes)
+            if optimized_bytes is file_bytes:
+                content_type = supplied_type or mimetypes.guess_type(file.filename or "")[0] or "application/octet-stream"
+                ext = original_ext
+        if len(optimized_bytes) > MAX_BYTES:
+            raise HTTPException(413, "Compressed file is too large; uploads must be 50 MB or smaller")
+        name = f"uploads/{uuid.uuid4().hex}{ext}"
+        return {"url": upload_to_supabase(optimized_bytes, name, content_type)}
+    except HTTPException:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise HTTPException(400, f"Could not process uploaded media: {exc}") from exc
     except Exception as exc:
         logger.exception("Could not store uploaded media")
         raise HTTPException(502, "Could not store uploaded media") from exc

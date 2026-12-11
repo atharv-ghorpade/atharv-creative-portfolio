@@ -110,7 +110,7 @@ def migrate_value(value, uploaded):
 def main():
     load_dotenv(BASE / ".env")
     if not supabase_is_configured():
-        raise StorageConfigurationError("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY first")
+        raise StorageConfigurationError("Set SUPABASE_URL and SUPABASE_SERVICE_KEY first")
     if not CONTENT.is_file():
         raise FileNotFoundError(f"Portfolio content file not found: {CONTENT}")
 

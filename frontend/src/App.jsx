@@ -226,7 +226,7 @@ function Lightbox({ item, onClose }) {
         <button className="btn x" onClick={onClose}>Close</button>
         <div className="view">
           {item && (isVid(item.src, item.type)
-            ? <video src={mediaUrl(item.src)} poster={item.poster ? mediaUrl(item.poster) : undefined} controls autoPlay playsInline />
+            ? <video src={mediaUrl(item.src)} poster={item.poster ? mediaUrl(item.poster) : undefined} controls muted loop autoPlay playsInline preload="metadata" />
             : <img src={mediaUrl(item.src)} alt={item.t} />)}
         </div>
         <div id="cap">{item && `${item.t}: ${item.d}`}</div>
